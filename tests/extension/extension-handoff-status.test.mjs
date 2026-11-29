@@ -23,7 +23,7 @@ test("the root layout mounts a same-origin extension handoff status", () => {
   // 最近観たクリップなど、どのページからでも始められるので、特定のページに
   // 置くと、そのページ以外で再生したときの結果が出ない。
   assert.match(layout, /<ExtensionPlaybackHandoffStatus \/>/);
-  // 受け取るのは、このページ自身から届いたメッセージだけ。拡張はページの中から
+  // 受け取るのはこのページ自身から届いたメッセージだけ。拡張はページの中から
   // window.postMessage で送るので、送り主（source）はこの window になり、
   // オリジンはサイト自身のものになる。iframe や別のウィンドウから届いた
   // メッセージで、偽の成否を出させないための確認。

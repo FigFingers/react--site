@@ -2,7 +2,7 @@
 
 // 再生ハンドオフの結果を「自分が押した再生の結果」とだけ対応づける仕組みのテスト。
 //
-// 流れ:
+// 流れは次のとおり。
 //   1. サイトがクリップやプレイリストの再生を拡張に渡すとき、
 //      createHandoffRequestId() で requestId を発行して一緒に送る。
 //   2. 拡張は渡された内容を確かめ、EXTENSION_PLAYBACK_HANDOFF_RESULT として
@@ -10,7 +10,7 @@
 //   3. 画面右下の表示（ExtensionPlaybackHandoffStatus）は、届いた結果を
 //      consumeHandoffResult(requestId) に通し、true のときだけ表示する。
 //
-// これが無いと、連打したときや別のタブで再生したときの結果を、
+// この仕組みが無いと、連打したときや別のタブで再生したときの結果を、
 // 「いま押したクリップの結果」として出してしまう。
 //
 // 発行済みの id は handoffRequest.ts のモジュール内の配列に溜まる。テスト同士で
@@ -35,7 +35,7 @@ test("a result carrying an id we issued is accepted", () => {
 
 test("a result from another tab or request is dropped", () => {
   resetHandoffRequestsForTest();
-  // 自分でも 1 つ発行しておく。発行履歴が空だから落ちた、のではなく、
+  // 自分でも 1 つ発行しておく。発行履歴が空だから落ちたのではなく、
   // 「履歴にあるものと違う id だから落ちた」ことを確かめるため。
   createHandoffRequestId();
 
@@ -119,9 +119,9 @@ test("a result is consumed, so a replayed one is dropped", () => {
 
 test("issued ids stay inside the contract's 1-128 character range", () => {
   resetHandoffRequestsForTest();
-  // サイトが発行する id も、契約の 1〜128 文字に収まること。
-  // 収まらないと、拡張が受け付けないか、上の「形がおかしい」判定で自分の結果を
-  // 自分で落としてしまう。crypto.randomUUID() の id は 36 文字。
+  // サイトが発行する id も契約の 1〜128 文字に収まること。
+  // 収まらないと、拡張が受け付けないか、上の「形がおかしい」判定で、サイトが
+  // 自分の結果を落としてしまう。crypto.randomUUID() の id は 36 文字。
   const id = createHandoffRequestId();
 
   assert.ok(id.length >= 1 && id.length <= 128);
@@ -130,7 +130,7 @@ test("issued ids stay inside the contract's 1-128 character range", () => {
 // ここから下の 2 本は、実行せずにソースの字面を見るテスト。書いてあることは
 // 確かめるが、その行が実際に動くかどうかまでは見ない。
 test("both playback entry points send a requestId", () => {
-  // 再生を拡張に渡す入口は 2 つある。
+  // 再生を拡張に渡す経路は 2 つある。
   // - playback.ts：クリップ 1 つの再生（clipSelected イベントの detail に入れる）
   // - PlaylistView.tsx：プレイリストの再生開始（PLAY_PLAYLIST_START に入れる）
   // どちらかが requestId を送り忘れると、その経路の結果は「requestId 無し」として

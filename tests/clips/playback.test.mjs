@@ -31,7 +31,7 @@ const {
  * cookie は名前ごとに最後の書き込みを保持し、max-age=0 は削除として扱う。
  */
 function installDomStub({ popupBlocked = false } = {}) {
-  // テストから中身を見るための記録。
+  // テストする関数が何をしたかを、あとで確かめるための記録。
   // - cookies：cookie の名前 → 値（デコード済み）
   // - opened：window.open に渡された URL。ブロックされた試みも記録する
   // - events：window.dispatchEvent に渡されたイベント（clipSelected）
@@ -49,8 +49,9 @@ function installDomStub({ popupBlocked = false } = {}) {
   // document.cookie への代入を、ブラウザの代わりに解釈する。
   // "名前=値; path=/; max-age=3600; ..." の最初の "名前=値" だけを取り出して保存し、
   // 属性は max-age=0（削除）かどうかだけを見る。path や secure は見ないので、
-  // 書き込みと削除で属性が食い違っていても、このスタブでは消えてしまう。
-  // 属性の食い違い（実際のブラウザでは消えない）までは、ここでは確かめられない。
+  // 書き込みと削除で属性が食い違っていても、このスタブでは cookie が消えてしまう。
+  // 実際のブラウザでは、属性が食い違うと cookie は消えない。その食い違いまでは、
+  // ここでは確かめられない。
   globalThis.document = {
     set cookie(value) {
       const [pair, ...attrs] = value.split(";").map((s) => s.trim());
@@ -67,9 +68,10 @@ function installDomStub({ popupBlocked = false } = {}) {
     },
   };
 
-  // window は、openClipPlayback が使う 2 つだけを用意する。
-  // ブラウザはポップアップをブロックすると window.open から null を返すので、
-  // popupBlocked のときは null を、そうでなければ開いたタブの代わりの {} を返す。
+  // window は、openClipPlayback が使う open と dispatchEvent の 2 つだけを用意する。
+  // ブラウザはポップアップをブロックすると window.open から null を返す。そこでこの
+  // スタブの open も、popupBlocked のときは null を返し、そうでなければ開いたタブの
+  // 代わりに {} を返す。
   globalThis.window = {
     open: (url) => {
       opened.push(url);
@@ -95,9 +97,10 @@ function installDomStub({ popupBlocked = false } = {}) {
   };
 }
 
-// 再生できるクリップの基本形。NETFLIX の相対パスなので、開く URL は
+// 再生できるクリップの基本形。サービスは NETFLIX で、url は相対パスの
+// /watch/70176435 なので、開く URL は
 // https://www.netflix.com/watch/70176435?t=10（t は開始位置の秒）になる。
-// id は持たせていない。id の有無と値は、テストごとに足して変える。
+// id は持たせていない。id を付けるかどうかと、その値は、テストごとに決める。
 const supportedClip = {
   name: "clip-a",
   title: "Title A",
@@ -139,7 +142,7 @@ test("openClipPlayback expires a stale clipId cookie when the clip has no id", (
     assert.equal(dom.cookies.get("clipId"), "42");
 
     // id を持たないクリップのハンドオフで前回の clipId が残ってはいけない
-    // 次に id の無い clip-b を再生する。cookie の寿命は 1 時間なので、何もしないと
+    // 次に id の無い clip-b を再生する。cookie の有効期限は 1 時間なので、何もしないと
     // 前の 42 が残り、拡張機能は clip-b の再生中に 42 のコメントを出してしまう。
     assert.equal(openClipPlayback({ ...supportedClip, name: "clip-b" }), true);
     // clipId の cookie は消えていること。
@@ -160,7 +163,7 @@ test("openClipPlayback rejects non-positive and unsafe ids", () => {
     // - MAX_SAFE_INTEGER + 1：JavaScript の数値で整数を正確に扱える範囲を超えている。
     //   この大きさでは隣り合う id を区別できないことがあり、別のクリップを指しうる
     // 再生そのものは行われる（id が無いクリップと同じ扱い）。ここでは cookie だけを見る。
-    // 3 つ目の引数は、落ちたときにどの値だったかを表示するためのもの。
+    // assert.equal の 3 つ目の引数は、落ちたときにどの id だったかを表示するためのもの。
     for (const id of [0, -1, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
       openClipPlayback({ ...supportedClip, id });
       assert.equal(dom.cookies.has("clipId"), false, `id=${id}`);
@@ -175,7 +178,7 @@ test("openClipPlayback writes no cookie at all for an unsupported service", () =
   try {
     // 再生できないのに cookie を上書きすると、再生中の別クリップのパネルに
     // 誤ったコメントが出る。判定は cookie 書き込みより前でなければならない。
-    // "unknown" は対応していないサービスなので、再生する URL が作れない（先頭の 1 で終わる）。
+    // "unknown" は対応していないサービスなので、再生する URL が作れない（冒頭の手順 1 で終わる）。
     const result = openClipPlayback({
       ...supportedClip,
       service: "unknown",
@@ -198,12 +201,12 @@ test("openClipPlayback performs no handoff when the popup is blocked", () => {
   // ブラウザがポップアップをブロックする状況を作る（window.open が null を返す）。
   const dom = installDomStub({ popupBlocked: true });
   try {
-    // URL は作れたが、タブが開かなかった（先頭の 2 で終わる）。戻り値は false。
+    // URL は作れたが、タブが開かなかった（冒頭の手順 2 で終わる）。戻り値は false。
     assert.equal(openClipPlayback({ ...supportedClip, id: 42 }), false);
-    // 再生していないので、cookie もイベントも一切出さない。
+    // 再生していないので、cookie は一切書かず、イベントも投げない。
     assert.equal(dom.cookies.size, 0);
     assert.equal(dom.events.length, 0);
-    // タブを開こうとはした（その試みがブロックされた）ので、URL は 1 つ記録されている。
+    // タブを開こうとしてブロックされたので、opened には URL が 1 つ記録されている。
     assert.deepEqual(dom.opened, [
       "https://www.netflix.com/watch/70176435?t=10",
     ]);
@@ -217,7 +220,7 @@ test("openClipPlayback does not clobber a valid clipId with a failed handoff", (
   try {
     // id 42 のクリップを再生中に、対応していないサービスのクリップを押した場合。
     openClipPlayback({ ...supportedClip, id: 42 });
-    // 2 つ目は id を持たないが、再生できずに終わるので、cookie には触らない。
+    // 2 つ目のクリップは id を持たないが、再生できずに終わるので、cookie には触らない。
     // 「id が無いから clipId を消す」処理まで進まないこと。
     openClipPlayback({ ...supportedClip, service: "unknown" });
     // 再生中の 42 の clipId はそのまま残る。消えると、再生中のクリップの
@@ -229,10 +232,10 @@ test("openClipPlayback does not clobber a valid clipId with a failed handoff", (
 });
 
 test("clearPlaybackClipId expires the cookie", () => {
-  // clearPlaybackClipId は、プレイリストの再生を始めるときに呼ぶ（PlaylistView.tsx）。
-  // プレイリストの再生中は、拡張機能は playQueue の id と順番で今のクリップを
-  // 決める。直前の単体再生の clipId が残っていると、それを今のクリップと
-  // 取り違えるおそれがあるので、先に消す。
+  // clearPlaybackClipId は、プレイリストの再生を始めるときに PlaylistView.tsx が呼ぶ。
+  // プレイリストの再生中、拡張機能は playQueue の id と順番で今のクリップを決める。
+  // 直前の単体再生の clipId が残っていると、それを今のクリップと取り違えるおそれが
+  // あるので、先に消す。
   const dom = installDomStub();
   try {
     openClipPlayback({ ...supportedClip, id: 42 });

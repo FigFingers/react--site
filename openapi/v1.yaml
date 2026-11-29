@@ -11,7 +11,8 @@ info:
     from normal APIs and treated as not found.
 
 
-    Auth is expected via NextAuth session (cookie) or JWT bearer token. Most
+    Auth is via the Auth.js session cookie; v1 does not read bearer tokens.
+    Extension APIs under /api/extension/* use their own opaque bearer token. Most
 
     write endpoints require authentication. Auth.js-managed endpoints under
 
@@ -66,12 +67,10 @@ components:
     nextAuthSession:
       type: apiKey
       in: cookie
-      name: next-auth.session-token
-      description: NextAuth session cookie. On some setups the cookie name can differ.
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
+      name: authjs.session-token
+      description: >-
+        Auth.js session cookie. In production, or when AUTH_URL / NEXTAUTH_URL
+        is https, the name is __Secure-authjs.session-token instead (src/auth.ts).
     extensionBearerAuth:
       type: http
       scheme: bearer
@@ -1155,7 +1154,6 @@ paths:
       summary: Get current user
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       responses:
         "200":
           description: Current user
@@ -1176,7 +1174,6 @@ paths:
       summary: List my playlists
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/CursorParam"
         - $ref: "#/components/parameters/LimitParam"
@@ -1208,7 +1205,6 @@ paths:
       summary: Create my playlist
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1233,7 +1229,6 @@ paths:
       summary: List my VODs
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/CursorParam"
         - $ref: "#/components/parameters/LimitParam"
@@ -1265,7 +1260,6 @@ paths:
       summary: Add a VOD to me
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1293,7 +1287,6 @@ paths:
       summary: Remove a VOD from me
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - name: vodId
           in: path
@@ -1314,7 +1307,6 @@ paths:
       summary: List my favorite clips (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/CursorParam"
         - $ref: "#/components/parameters/LimitParam"
@@ -1346,7 +1338,6 @@ paths:
       summary: Favorite a clip (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1374,7 +1365,6 @@ paths:
       summary: Unfavorite a clip (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - name: clipId
           in: path
@@ -1395,7 +1385,6 @@ paths:
       summary: List my favorite playlists (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/CursorParam"
         - $ref: "#/components/parameters/LimitParam"
@@ -1427,7 +1416,6 @@ paths:
       summary: Favorite a playlist (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1455,7 +1443,6 @@ paths:
       summary: Unfavorite a playlist (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - name: playlistId
           in: path
@@ -1620,7 +1607,6 @@ paths:
       summary: Create clip (current user)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1668,7 +1654,6 @@ paths:
       summary: Update clip (owner)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1699,7 +1684,6 @@ paths:
       summary: Delete clip (soft)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       responses:
         "204":
           description: Deleted
@@ -2133,7 +2117,6 @@ paths:
         New and restored clips are placed first; existing clips keep their order.
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -2218,7 +2201,6 @@ paths:
       summary: Remove a clip from playlist (owner)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       responses:
         "204":
           description: Removed

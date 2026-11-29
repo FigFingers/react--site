@@ -27,6 +27,9 @@ test("retryable Prisma transaction conflicts map to HTTP 409", () => {
   // やり直せば通るかもしれない」と知らせるエラー。行ロックを取り合う経路が
   // 増えたので、これを 500 ではなく 409 で返し、retryable: true で
   // 「同じリクエストをもう一度送ってよい」とクライアントに伝える。
+  // ここで確かめるのは、P2034 を受け取ったあとの変換だけ。実際の DB で
+  // デッドロックや書き込みの衝突が起きたときに、それが P2034 として届くかどうかは
+  // 見ていない（エラーはここで手作りしている）。
   const error = new PrismaClientKnownRequestError("deadlock", {
     code: "P2034",
     clientVersion: "test",

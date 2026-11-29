@@ -11,7 +11,8 @@ info:
     from normal APIs and treated as not found.
 
 
-    Auth is expected via NextAuth session (cookie) or JWT bearer token. Most
+    Auth is via the Auth.js session cookie; v1 does not read bearer tokens.
+    Extension APIs under /api/extension/* use their own opaque bearer token. Most
 
     write endpoints require authentication. Auth.js-managed endpoints under
 
@@ -41,12 +42,8 @@ tags:
     description: プレイリストと構成クリップ/VOD
   - name: Favorites
     description: クリップ/プレイリストのお気に入り
-  - name: Search
-    description: 統合検索
   - name: Utilities
     description: ヘルスチェックやユーティリティ
-  - name: Admin
-    description: 管理系
 x-tagGroups:
   - name: Core
     tags:
@@ -60,26 +57,20 @@ x-tagGroups:
   - name: Utilities
     tags:
       - Utilities
-      - Search
-  - name: Admin
-    tags:
-      - Admin
 servers:
-  - url: https://api.figfingers.dev/v1
-    description: Production
-  - url: https://staging-api.figfingers.dev/v1
-    description: Staging
+  - url: /api/v1
+    description: >-
+      Served by the site itself, on the same origin. Paths under /extension/*
+      override this with /api, because those routes live at /api/extension/*.
 components:
   securitySchemes:
     nextAuthSession:
       type: apiKey
       in: cookie
-      name: next-auth.session-token
-      description: NextAuth session cookie. On some setups the cookie name can differ.
-    bearerAuth:
-      type: http
-      scheme: bearer
-      bearerFormat: JWT
+      name: authjs.session-token
+      description: >-
+        Auth.js session cookie. In production, or when AUTH_URL / NEXTAUTH_URL
+        is https, the name is __Secure-authjs.session-token instead (src/auth.ts).
     extensionBearerAuth:
       type: http
       scheme: bearer
@@ -101,13 +92,6 @@ components:
         minimum: 1
         maximum: 100
         default: 20
-    IncludeDeletedParam:
-      name: includeDeleted
-      in: query
-      description: Include soft-deleted records (admin only, list endpoints only)
-      schema:
-        type: boolean
-        default: false
   responses:
     BadRequest:
       description: Bad request
@@ -182,45 +166,6 @@ components:
             - number
             - boolean
             - "null"
-    AdminUser:
-      type: object
-      properties:
-        id:
-          $ref: "#/components/schemas/ID"
-        name:
-          type:
-            - string
-            - "null"
-          maxLength: 255
-        email:
-          type:
-            - string
-            - "null"
-          format: email
-        emailVerified:
-          anyOf:
-            - $ref: "#/components/schemas/DateTime"
-            - type: "null"
-        image:
-          type:
-            - string
-            - "null"
-          maxLength: 2048
-          format: uri
-        region:
-          type:
-            - string
-            - "null"
-          maxLength: 255
-        createdAt:
-          $ref: "#/components/schemas/DateTime"
-        updatedAt:
-          $ref: "#/components/schemas/DateTime"
-        deletedAt:
-          anyOf:
-            - $ref: "#/components/schemas/DateTime"
-            - type: "null"
-      additionalProperties: false
     CurrentUser:
       type: object
       properties:
@@ -256,42 +201,6 @@ components:
         updatedAt:
           $ref: "#/components/schemas/DateTime"
       additionalProperties: false
-    UserCreate:
-      type: object
-      properties:
-        name:
-          type: string
-          maxLength: 255
-        email:
-          type: string
-          format: email
-        image:
-          type: string
-          format: uri
-        region:
-          type: string
-          maxLength: 255
-      additionalProperties: false
-    UserUpdate:
-      type: object
-      properties:
-        name:
-          type:
-            - string
-            - "null"
-          maxLength: 255
-        image:
-          type:
-            - string
-            - "null"
-          format: uri
-          maxLength: 2048
-        region:
-          type:
-            - string
-            - "null"
-          maxLength: 255
-      additionalProperties: false
     Vod:
       type: object
       properties:
@@ -316,29 +225,6 @@ components:
         - code
         - name
       additionalProperties: false
-    VodCreate:
-      type: object
-      required:
-        - code
-        - name
-      properties:
-        code:
-          type: string
-          maxLength: 50
-        name:
-          type: string
-          maxLength: 255
-      additionalProperties: false
-    VodUpdate:
-      type: object
-      properties:
-        code:
-          type: string
-          maxLength: 50
-        name:
-          type: string
-          maxLength: 255
-      additionalProperties: false
     VodAlias:
       type: object
       properties:
@@ -354,20 +240,6 @@ components:
         - id
         - vodId
         - alias
-      additionalProperties: false
-    VodAliasCreate:
-      type: object
-      required:
-        - alias
-      properties:
-        alias:
-          type: string
-      additionalProperties: false
-    VodAliasUpdate:
-      type: object
-      properties:
-        alias:
-          type: string
       additionalProperties: false
     PublicUser:
       type: object
@@ -531,9 +403,56 @@ components:
           type: boolean
         extensionAuthToken:
           type: string
+        expiresAt:
+          $ref: "#/components/schemas/DateTime"
       required:
         - ok
         - extensionAuthToken
+        - expiresAt
+      additionalProperties: false
+    ExtensionTokenRefreshRequest:
+      type: object
+      required:
+        - extensionInstanceId
+      properties:
+        extensionInstanceId:
+          type: string
+          format: uuid
+      additionalProperties: false
+    ExtensionTokenRefreshResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        extensionAuthToken:
+          type: string
+        expiresAt:
+          $ref: "#/components/schemas/DateTime"
+      required:
+        - ok
+        - extensionAuthToken
+        - expiresAt
+      additionalProperties: false
+    ExtensionUnlinkRequest:
+      type: object
+      required:
+        - linkedExtensionId
+      properties:
+        linkedExtensionId:
+          type: integer
+          minimum: 1
+      additionalProperties: false
+    ExtensionUnlinkResponse:
+      type: object
+      properties:
+        ok:
+          type: boolean
+        extensionInstanceId:
+          type: string
+          format: uuid
+      required:
+        - ok
+        - extensionInstanceId
       additionalProperties: false
     ExtensionSyncClipPayload:
       type: object
@@ -911,15 +830,6 @@ components:
           minLength: 1
           maxLength: 255
       additionalProperties: false
-    PlaylistUpdate:
-      type: object
-      properties:
-        name:
-          type: string
-          description: Leading and trailing whitespace is trimmed before validation.
-          minLength: 1
-          maxLength: 255
-      additionalProperties: false
 paths:
   /health:
     get:
@@ -943,6 +853,8 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
   /extension/session:
+    servers:
+      - url: /api
     get:
       operationId: extension.session
       x-permission: extension
@@ -961,6 +873,8 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
   /extension/link-token:
+    servers:
+      - url: /api
     post:
       operationId: extension.linkToken.issue
       x-permission: extension
@@ -981,6 +895,8 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
   /extension/link:
+    servers:
+      - url: /api
     post:
       operationId: extension.link
       x-permission: extension
@@ -1010,6 +926,8 @@ paths:
         "409":
           $ref: "#/components/responses/Conflict"
   /extension/sync:
+    servers:
+      - url: /api
     post:
       operationId: extension.sync
       x-permission: extension
@@ -1039,7 +957,78 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "409":
           $ref: "#/components/responses/Conflict"
+  /extension/token/refresh:
+    servers:
+      - url: /api
+    post:
+      operationId: extension.token.refresh
+      x-permission: extension
+      tags:
+        - Utilities
+      summary: Replace a linked extension's bearer token with a new one
+      description: >-
+        The token in the Authorization header stops working once this succeeds.
+        When two refreshes race with the same token, only one succeeds; the
+        other gets 401 and the extension has to link again.
+      security:
+        - extensionBearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExtensionTokenRefreshRequest"
+      responses:
+        "200":
+          description: Token replaced
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExtensionTokenRefreshResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /extension/unlink:
+    servers:
+      - url: /api
+    post:
+      operationId: extension.unlink
+      x-permission: extension
+      tags:
+        - Utilities
+      summary: Revoke one of the current user's linked extensions
+      description: >-
+        Called from the site's account page. Unlinking an extension that is
+        already revoked, or that belongs to another user, returns 404.
+      security:
+        - nextAuthSession: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExtensionUnlinkRequest"
+      responses:
+        "200":
+          description: Extension unlinked
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExtensionUnlinkResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   "/extension/clips/{clipId}/comments":
+    servers:
+      - url: /api
     parameters:
       - name: clipId
         in: path
@@ -1165,7 +1154,6 @@ paths:
       summary: Get current user
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       responses:
         "200":
           description: Current user
@@ -1186,7 +1174,6 @@ paths:
       summary: List my playlists
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/CursorParam"
         - $ref: "#/components/parameters/LimitParam"
@@ -1218,7 +1205,6 @@ paths:
       summary: Create my playlist
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1243,7 +1229,6 @@ paths:
       summary: List my VODs
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/CursorParam"
         - $ref: "#/components/parameters/LimitParam"
@@ -1275,7 +1260,6 @@ paths:
       summary: Add a VOD to me
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1303,7 +1287,6 @@ paths:
       summary: Remove a VOD from me
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - name: vodId
           in: path
@@ -1324,7 +1307,6 @@ paths:
       summary: List my favorite clips (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/CursorParam"
         - $ref: "#/components/parameters/LimitParam"
@@ -1356,7 +1338,6 @@ paths:
       summary: Favorite a clip (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1384,7 +1365,6 @@ paths:
       summary: Unfavorite a clip (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - name: clipId
           in: path
@@ -1405,7 +1385,6 @@ paths:
       summary: List my favorite playlists (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - $ref: "#/components/parameters/CursorParam"
         - $ref: "#/components/parameters/LimitParam"
@@ -1437,7 +1416,6 @@ paths:
       summary: Favorite a playlist (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1465,7 +1443,6 @@ paths:
       summary: Unfavorite a playlist (via /me)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       parameters:
         - name: playlistId
           in: path
@@ -1475,127 +1452,6 @@ paths:
       responses:
         "204":
           description: Unfavorited
-        "400":
-          $ref: "#/components/responses/BadRequest"
-  /users:
-    get:
-      operationId: users.list
-      x-permission: admin
-      tags:
-        - Users
-      summary: List users (admin)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/CursorParam"
-        - $ref: "#/components/parameters/LimitParam"
-        - $ref: "#/components/parameters/IncludeDeletedParam"
-      responses:
-        "200":
-          description: Paginated users
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/AdminUser"
-                  meta:
-                    $ref: "#/components/schemas/CursorPaginationMeta"
-                required:
-                  - data
-                  - meta
-                additionalProperties: false
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    post:
-      operationId: users.create
-      x-permission: admin
-      tags:
-        - Users
-      summary: Create user (admin/self-serve optional)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UserCreate"
-      responses:
-        "201":
-          description: Created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminUser"
-        "409":
-          $ref: "#/components/responses/Conflict"
-  "/users/{id}":
-    parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-    get:
-      operationId: users.get
-      x-permission: admin
-      tags:
-        - Users
-      summary: Get user by id (admin)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      responses:
-        "200":
-          description: Found
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminUser"
-        "404":
-          $ref: "#/components/responses/NotFound"
-    patch:
-      operationId: users.update
-      x-permission: admin
-      tags:
-        - Users
-      summary: Update user (self or admin)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/UserUpdate"
-      responses:
-        "200":
-          description: Updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminUser"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    delete:
-      operationId: users.delete
-      x-permission: admin
-      tags:
-        - Users
-      summary: Delete user (soft by default)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      responses:
-        "204":
-          description: Deleted
         "400":
           $ref: "#/components/responses/BadRequest"
   /vods:
@@ -1637,30 +1493,6 @@ paths:
                 additionalProperties: false
         "400":
           $ref: "#/components/responses/BadRequest"
-    post:
-      operationId: vods.create
-      x-permission: admin
-      tags:
-        - VODs
-      summary: Create VOD
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/VodCreate"
-      responses:
-        "201":
-          description: Created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Vod"
-        "409":
-          $ref: "#/components/responses/Conflict"
   "/vods/{vodId}":
     parameters:
       - name: vodId
@@ -1684,44 +1516,6 @@ paths:
                 $ref: "#/components/schemas/Vod"
         "404":
           $ref: "#/components/responses/NotFound"
-    patch:
-      operationId: vods.update
-      x-permission: admin
-      tags:
-        - VODs
-      summary: Update VOD
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/VodUpdate"
-      responses:
-        "200":
-          description: Updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Vod"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    delete:
-      operationId: vods.delete
-      x-permission: admin
-      tags:
-        - VODs
-      summary: Delete VOD (soft)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      responses:
-        "204":
-          description: Deleted
-        "400":
-          $ref: "#/components/responses/BadRequest"
   "/vods/{vodId}/aliases":
     parameters:
       - name: vodId
@@ -1757,80 +1551,6 @@ paths:
                   - data
                   - meta
                 additionalProperties: false
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    post:
-      operationId: vods.aliases.create
-      x-permission: admin
-      tags:
-        - VODs
-      summary: Add alias to VOD
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/VodAliasCreate"
-      responses:
-        "201":
-          description: Created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/VodAlias"
-        "409":
-          $ref: "#/components/responses/Conflict"
-  "/vods/{vodId}/aliases/{aliasId}":
-    parameters:
-      - name: vodId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-      - name: aliasId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-    patch:
-      operationId: vods.aliases.update
-      x-permission: admin
-      tags:
-        - VODs
-      summary: Update alias
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/VodAliasUpdate"
-      responses:
-        "200":
-          description: Updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/VodAlias"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    delete:
-      operationId: vods.aliases.delete
-      x-permission: admin
-      tags:
-        - VODs
-      summary: Delete alias
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      responses:
-        "204":
-          description: Deleted
         "400":
           $ref: "#/components/responses/BadRequest"
   /clips:
@@ -1887,7 +1607,6 @@ paths:
       summary: Create clip (current user)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1935,7 +1654,6 @@ paths:
       summary: Update clip (owner)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -1966,7 +1684,6 @@ paths:
       summary: Delete clip (soft)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       responses:
         "204":
           description: Deleted
@@ -2323,30 +2040,6 @@ paths:
                 additionalProperties: false
         "400":
           $ref: "#/components/responses/BadRequest"
-    post:
-      operationId: playlists.create
-      x-permission: auth
-      tags:
-        - Playlists
-      summary: Create playlist (current user)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PlaylistCreate"
-      responses:
-        "201":
-          description: Created
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Playlist"
-        "409":
-          $ref: "#/components/responses/Conflict"
   "/playlists/{playlistId}":
     parameters:
       - name: playlistId
@@ -2370,46 +2063,6 @@ paths:
                 $ref: "#/components/schemas/Playlist"
         "404":
           $ref: "#/components/responses/NotFound"
-    patch:
-      operationId: playlists.update
-      x-permission: ownerOrAdmin
-      x-admin-bypass: true
-      tags:
-        - Playlists
-      summary: Update playlist (owner)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/PlaylistUpdate"
-      responses:
-        "200":
-          description: Updated
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/Playlist"
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    delete:
-      operationId: playlists.delete
-      x-permission: ownerOrAdmin
-      x-admin-bypass: true
-      tags:
-        - Playlists
-      summary: Delete playlist (soft)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      responses:
-        "204":
-          description: Deleted
-        "400":
-          $ref: "#/components/responses/BadRequest"
   "/playlists/{playlistId}/clips":
     parameters:
       - name: playlistId
@@ -2464,7 +2117,6 @@ paths:
         New and restored clips are placed first; existing clips keep their order.
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       requestBody:
         required: true
         content:
@@ -2549,7 +2201,6 @@ paths:
       summary: Remove a clip from playlist (owner)
       security:
         - nextAuthSession: []
-        - bearerAuth: []
       responses:
         "204":
           description: Removed
@@ -2588,375 +2239,6 @@ paths:
                     $ref: "#/components/schemas/CursorPaginationMeta"
                 required:
                   - data
-                  - meta
-                additionalProperties: false
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    post:
-      operationId: playlists.vods.add
-      x-permission: ownerOrAdmin
-      x-admin-bypass: true
-      tags:
-        - Playlists
-      summary: Attach a VOD to playlist (owner)
-      description: Idempotent; attaching an already attached active VOD also returns 201.
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - vodId
-              properties:
-                vodId:
-                  $ref: "#/components/schemas/ID"
-      responses:
-        "201":
-          description: Attached
-        "404":
-          $ref: "#/components/responses/NotFound"
-  "/playlists/{playlistId}/vods/{vodId}":
-    parameters:
-      - name: playlistId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-      - name: vodId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-    delete:
-      operationId: playlists.vods.remove
-      x-permission: ownerOrAdmin
-      x-admin-bypass: true
-      tags:
-        - Playlists
-      summary: Detach VOD from playlist (owner)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      responses:
-        "204":
-          description: Detached
-        "400":
-          $ref: "#/components/responses/BadRequest"
-  "/users/{userId}/vods":
-    parameters:
-      - name: userId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-    get:
-      operationId: users.vods.list
-      x-permission: owner
-      tags:
-        - Users
-      summary: List VODs a user follows/uses
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/CursorParam"
-        - $ref: "#/components/parameters/LimitParam"
-      responses:
-        "200":
-          description: User-VOD relations
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Vod"
-                  meta:
-                    $ref: "#/components/schemas/CursorPaginationMeta"
-                required:
-                  - data
-                  - meta
-                additionalProperties: false
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    post:
-      operationId: users.vods.add
-      x-permission: owner
-      tags:
-        - Users
-      summary: Add VOD to user (self)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - vodId
-              properties:
-                vodId:
-                  $ref: "#/components/schemas/ID"
-      responses:
-        "201":
-          description: Added
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-  "/users/{userId}/vods/{vodId}":
-    parameters:
-      - name: userId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-      - name: vodId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-    delete:
-      operationId: users.vods.remove
-      x-permission: owner
-      tags:
-        - Users
-      summary: Remove VOD from user (self)
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      responses:
-        "204":
-          description: Removed
-        "400":
-          $ref: "#/components/responses/BadRequest"
-  /favorites/clips:
-    get:
-      operationId: favorites.clips.list
-      x-permission: auth
-      tags:
-        - Favorites
-      summary: List my favorite clips
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/CursorParam"
-        - $ref: "#/components/parameters/LimitParam"
-      responses:
-        "200":
-          description: Favorite clips
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Clip"
-                  meta:
-                    $ref: "#/components/schemas/CursorPaginationMeta"
-                required:
-                  - data
-                  - meta
-                additionalProperties: false
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    post:
-      operationId: favorites.clips.add
-      x-permission: auth
-      tags:
-        - Favorites
-      summary: Favorite a clip
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - clipId
-              properties:
-                clipId:
-                  $ref: "#/components/schemas/ID"
-      responses:
-        "201":
-          description: Favorited
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-  "/favorites/clips/{clipId}":
-    parameters:
-      - name: clipId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-    delete:
-      operationId: favorites.clips.remove
-      x-permission: auth
-      tags:
-        - Favorites
-      summary: Unfavorite a clip
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      responses:
-        "204":
-          description: Unfavorited
-        "400":
-          $ref: "#/components/responses/BadRequest"
-  /favorites/playlists:
-    get:
-      operationId: favorites.playlists.list
-      x-permission: auth
-      tags:
-        - Favorites
-      summary: List my favorite playlists
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      parameters:
-        - $ref: "#/components/parameters/CursorParam"
-        - $ref: "#/components/parameters/LimitParam"
-      responses:
-        "200":
-          description: Favorite playlists
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  data:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Playlist"
-                  meta:
-                    $ref: "#/components/schemas/CursorPaginationMeta"
-                required:
-                  - data
-                  - meta
-                additionalProperties: false
-        "400":
-          $ref: "#/components/responses/BadRequest"
-    post:
-      operationId: favorites.playlists.add
-      x-permission: auth
-      tags:
-        - Favorites
-      summary: Favorite a playlist
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required:
-                - playlistId
-              properties:
-                playlistId:
-                  $ref: "#/components/schemas/ID"
-      responses:
-        "201":
-          description: Favorited
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/Conflict"
-  "/favorites/playlists/{playlistId}":
-    parameters:
-      - name: playlistId
-        in: path
-        required: true
-        schema:
-          $ref: "#/components/schemas/ID"
-    delete:
-      operationId: favorites.playlists.remove
-      x-permission: auth
-      tags:
-        - Favorites
-      summary: Unfavorite a playlist
-      security:
-        - nextAuthSession: []
-        - bearerAuth: []
-      responses:
-        "204":
-          description: Unfavorited
-        "400":
-          $ref: "#/components/responses/BadRequest"
-  /search:
-    get:
-      operationId: search.query
-      x-permission: public
-      tags:
-        - Search
-      summary: Unified search across clips, playlists, vods
-      security: []
-      description: >
-        Cursor-based search endpoint. When `type=all`, only the first page is
-        returned
-
-        and `nextCursor` is always null.
-      parameters:
-        - name: q
-          in: query
-          required: true
-          schema:
-            type: string
-        - name: type
-          in: query
-          schema:
-            type: string
-            enum:
-              - all
-              - clips
-              - playlists
-              - vods
-            default: all
-        - $ref: "#/components/parameters/CursorParam"
-        - $ref: "#/components/parameters/LimitParam"
-      responses:
-        "200":
-          description: Search results
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  clips:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Clip"
-                  playlists:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Playlist"
-                  vods:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Vod"
-                  meta:
-                    $ref: "#/components/schemas/CursorPaginationMeta"
-                required:
-                  - clips
-                  - playlists
-                  - vods
                   - meta
                 additionalProperties: false
         "400":

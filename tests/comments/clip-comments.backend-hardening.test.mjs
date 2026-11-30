@@ -1,12 +1,12 @@
 // biome-ignore-all lint/security/noSecrets: Function names used as regression fixtures are false positives.
 
-// コメント機能のバックエンドを固めた部分のテスト。
+// コメント機能のバックエンドを強化した部分のテスト。
 //
 // テストは 6 本。
 //   1. トランザクションの衝突（Prisma の P2034）を 409 で返すこと
 //      （エラー変換の関数を実際に呼ぶ）
 //   2〜5. migration 20260809000000_harden_clip_comments の SQL と
-//      prisma/schema.prisma の字面。SQL を DB に流しはしない。
+//      prisma/schema.prisma の字面を見る。SQL を DB に流しはしない。
 //   6. コメントの投稿・削除・通報・通報の解決が、共通の順序
 //      ユーザー → クリップ → コメント でロックを取ること（ソースの字面）
 //
@@ -29,7 +29,7 @@ test("retryable Prisma transaction conflicts map to HTTP 409", () => {
   // 「同じリクエストをもう一度送ってよい」とクライアントに伝える。
   // ここで確かめるのは、P2034 を受け取ったあとの変換だけ。実際の DB で
   // デッドロックや書き込みの衝突が起きたときに、それが P2034 として届くかどうかは
-  // 見ていない（エラーはここで手作りしている）。
+  // 見ていない。渡すエラーはこのテストの中で作っている。
   const error = new PrismaClientKnownRequestError("deadlock", {
     code: "P2034",
     clientVersion: "test",
@@ -60,7 +60,7 @@ test("comment hardening migration enforces complete report resolution states", (
   // 改行やインデントの違いで外れないよう、連続する空白を 1 つの空白にしてから探す。
   const normalized = migration.replace(/\s+/g, " ");
 
-  // 通報の行は、次の 2 つの状態のどちらかでなければならない（CHECK 制約）。
+  // CHECK 制約により、通報の行は次の 2 つの状態のどちらかでなければならない。
   // 未解決：resolved_at、resolved_by_id、resolution の 3 つとも空。
   assert.match(
     normalized,
@@ -109,7 +109,7 @@ test("comment migrations keep Prisma defaults and cascade indexes aligned", () =
   // clip_id だけのインデックス。クリップを物理削除すると、CASCADE でそのクリップの
   // コメントを clip_id で探して消す。既存の (clip_id, id) のインデックスは、
   // 論理削除されていない行だけを持つ部分インデックスなので、論理削除済みの
-  // コメントは探せない。そこで、すべての行を持つインデックスを足す。
+  // コメントはそのインデックスでは探せない。そこで、すべての行を持つインデックスを足す。
   assert.match(commentModel, /@@index\(\[clipId\]\)/);
   assert.match(
     hardeningMigration.replace(/\s+/g, " "),
@@ -122,7 +122,7 @@ test("comment migrations keep Prisma defaults and cascade indexes aligned", () =
     "model Playlist {",
   );
   // (comment_id, reporter_id) の一意制約は、同じ人が同じコメントを 2 回通報できなくする。
-  // このインデックスは comment_id が先頭なので、comment_id での検索にも使える。
+  // 一意制約のインデックスは comment_id が先頭なので、comment_id での検索にも使える。
   // そのため comment_id だけのインデックスは重複として消し、代わりに reporter_id の
   // インデックスを足す。通報した人のユーザー行を物理削除すると、CASCADE で
   // その人の通報を reporter_id で探して消すため。
@@ -145,8 +145,9 @@ test("comment migrations keep Prisma defaults and cascade indexes aligned", () =
 test("hardening migration repairs the linked-extension expiry default", () => {
   // 拡張の連携トークンの有効期限（linked_extensions.expires_at）の DEFAULT。
   // 期限の列を足した migration（20260705000000_add_linked_extension_expires_at）は、
-  // DEFAULT を付ける前の形で既に適用されている。適用済みの migration は
-  // 書き換えない（checksum が合わなくなる）ので、DEFAULT はこの migration で付ける。
+  // DEFAULT を付ける前の形で既に適用されている。適用済みの migration は、
+  // 書き換えると checksum が合わなくなるので書き換えない。そのため DEFAULT は
+  // この migration で付ける。
   // schema.prisma の @default と migration の SET DEFAULT の両方があることを見る。
   // 2 つは書き方が違う（'90 days'::interval と interval '90 days'）が、
   // PostgreSQL では同じ式として扱われる。
@@ -169,11 +170,11 @@ test("hardening migration repairs the linked-extension expiry default", () => {
 test("comment hardening migration trims JavaScript Unicode whitespace", () => {
   // コメント本文の CHECK 制約（clip_comments_body_nonblank_check）は、前後の空白を
   // 除いた長さが 1〜500 であることを求める。サーバーは本文を JavaScript の trim() で
-  // 整えてから保存するので、HTTP を通らずに書き込まれた行でも同じ基準で弾けるよう、
+  // 整えてから保存する。HTTP を通らずに書き込まれた行も同じ基準で拒否できるよう、
   // DB 側も同じ文字を空白として扱う。
   // PostgreSQL の btrim は、除く文字を指定しないと半角スペースしか除かない。
   // そのままだと、全角スペース（U+3000）だけの本文を DB は空でないと判定する。
-  // そこで JavaScript の trim() が除く文字を、U&'...' の書き方で並べて渡している。
+  // そこで JavaScript の trim() が除く文字を、U&'...' の書き方で並べて btrim に渡している。
   const migration = readFileSync(
     "prisma/migrations/20260809000000_harden_clip_comments/migration.sql",
     "utf8",
@@ -203,11 +204,11 @@ test("comment mutations use the common lock order and creation requires an activ
   // 投稿（createCommentWithPolicies）の手順。
   // 1. クリップの所有者を読んでおく（findActiveOwnerById）
   // 2. 投稿者と所有者をロックする（lockActorAndClipOwner）
-  // 3. 投稿者が退会していないか
+  // 3. 投稿者が退会していないかを確かめる
   // 4. 同じ clientRequestId の投稿が既にあれば、それをそのまま返す（冪等リプレイ）
-  // 5. 所有者が退会していないか
+  // 5. 所有者が退会していないかを確かめる
   // 6. クリップをロックする（lockActiveById）
-  // 7. ロックしたクリップの所有者が、1 で読んだ人と同じか
+  // 7. ロックしたクリップの所有者が、1 で読んだ人と同じかを確かめる
   // 冪等リプレイは所有者チェックより前。既に成功した投稿の再送が、その後の
   // 所有者退会で失敗に変わると冪等性の契約が壊れる。
   assertAppearsInOrder(create, [
@@ -230,8 +231,8 @@ test("comment mutations use the common lock order and creation requires an activ
     /if \(!isActive\(locked\.owner\)\) \{\s*throw new ConflictError\(/,
   );
   assert.match(create, /"CLIP_OWNER_RETIRED"/);
-  // 7 の確認。2 でロックしたのは 1 で読んだ人なので、クリップの所有者が
-  // 別の人になっていたら、その人のロックは取れていない。そのときは投稿せずに 404 にする。
+  // 7 の確認。2 でロックしたのは 1 で読んだ人なので、1 のあとでクリップの所有者が
+  // 別の人に変わっていたら、新しい所有者のロックは取れていない。そのときは投稿せずに 404 を返す。
   assert.match(
     create,
     /if \(String\(clip\.userId\) !== String\(clipOwner\.userId\)\) \{\s*throw new NotFoundError\("Clip not found"\)/,
@@ -240,7 +241,7 @@ test("comment mutations use the common lock order and creation requires an activ
   // コメントの削除（deleteClipComment）。消せるのは投稿者本人か、クリップの所有者。
   // 操作者をロック → クリップとコメントをロック → そのコメントの未解決の通報を
   // "comment_deleted" で閉じる → コメントを論理削除、の順。
-  // 消したあとは、通報を閉じる API がそのコメントを引けなくなるので、消す前に閉じる。
+  // 消したあとは、通報を閉じる API がそのコメントを見つけられなくなるので、消す前に閉じる。
   const deletion = sourceSection(
     service,
     "export async function deleteClipComment",
@@ -282,9 +283,9 @@ test("comment mutations use the common lock order and creation requires an activ
     "resolveClipCommentReports",
   ]);
 
-  // 上の 3 経路が使う lockClipCommentForModeration の中で、clips の行を先に、
-  // clip_comments の行をあとにロックしていること。JOIN した 1 つの SQL で
-  // FOR UPDATE をかけると、2 つの行をどちらから取るかが決まらないので、
+  // 削除・通報・通報の解決の 3 経路が使う lockClipCommentForModeration の中で、
+  // clips の行を先に、clip_comments の行をあとにロックしていること。JOIN した 1 つの
+  // SQL で FOR UPDATE をかけると、2 つの行のどちらを先にロックするかが決まらないので、
   // SQL を 2 つに分けて順番を固定している。
   const moderationLock = repository.slice(
     repository.indexOf("export async function lockClipCommentForModeration"),

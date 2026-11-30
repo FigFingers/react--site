@@ -1,11 +1,11 @@
 // 拡張機能からコメントを読み書きするときの、入力の形のテスト。
 //
-// zod のスキーマ（src/server/schemas/extension.schema.ts）を直接 safeParse に通し、
+// 入力を zod のスキーマ（src/server/schemas/extension.schema.ts）の safeParse に直接通し、
 // 通るか落ちるかだけを見る。DB にもルートにもつながない。
 //   - extensionCommentListQuerySchema：コメント一覧のクエリ
-//   - extensionCommentCreateBodySchema：コメント投稿の本文
+//   - extensionCommentCreateBodySchema：コメント投稿のリクエストの中身
 // どちらも extensionInstanceId（拡張の instance ID。UUID）が必須。
-// .strict() なので、決めていないキーが付いていたら落とす。
+// .strict() なので、スキーマに無いキーが付いていたら落とす。
 //
 // 投稿の atMs（時刻アンカー）は、このファイルでは見ていない。
 import assert from "node:assert/strict";
@@ -17,7 +17,7 @@ const { extensionCommentListQuerySchema, extensionCommentCreateBodySchema } =
 
 // 一覧のクエリ。クエリ文字列の値は文字列で届くので、cursor と limit は
 // 数字の文字列を数に変えて受け取る（z.coerce）。
-// cursor は、前のページの最後のコメントの id。この id より小さいものを返す。
+// cursor は、前のページの最後のコメントの id。一覧はこの id より小さい id のコメントを返す。
 // limit は 1 ページの件数で、1〜100。省くと 20。
 // biome-ignore lint/security/noSecrets: Schema name is a false positive.
 test("extensionCommentListQuerySchema", async (t) => {
@@ -52,7 +52,7 @@ test("extensionCommentListQuerySchema", async (t) => {
   // cursor の 0 と負の数を落とす。コメントの id は 1 から始まるので、
   // どちらも前のページの最後の id にはなりえない。
   // 特に 0 を通すと、一覧を読む側（listClipCommentsByIdCursor）は if (opts.cursor) で
-  // 「cursor 無し」と同じに扱い、黙って最初のページを返してしまう。
+  // 「cursor 無し」と同じに扱い、気づかないうちに最初のページを返してしまう。
   await t.test("cursor must be positive", () => {
     const result = schema.safeParse({
       extensionInstanceId: "550e8400-e29b-41d4-a716-446655440000",
@@ -117,7 +117,7 @@ test("extensionCommentListQuerySchema", async (t) => {
     assert.strictEqual(result.success, false);
   });
 
-  // 決めていないキー（unknownKey）が付いていたら落とす。
+  // スキーマに無いキー（unknownKey）が付いていたら落とす。
   await t.test(".strict() rejects unknown keys", () => {
     const result = schema.safeParse({
       extensionInstanceId: "550e8400-e29b-41d4-a716-446655440000",
@@ -127,8 +127,8 @@ test("extensionCommentListQuerySchema", async (t) => {
   });
 });
 
-// 投稿の本文。body はコメントの本文。上限の 500 文字は送られてきたまま
-// （前後の空白も含めて）数え、空かどうかは前後の空白を除いてから見る。
+// 投稿のリクエストの中身。body はコメントの本文。上限の 500 文字は前後の空白も
+// 含めて送られてきたままの長さで数え、空かどうかは前後の空白を除いてから見る。
 // clientRequestId は任意。
 test("extensionCommentCreateBodySchema", async (t) => {
   const schema = extensionCommentCreateBodySchema;
@@ -142,8 +142,8 @@ test("extensionCommentCreateBodySchema", async (t) => {
   });
 
   // clientRequestId は、同じ投稿を送り直したときに 2 つ目を作らないためのキー
-  // （冪等キー）。同じ値と同じ中身で送り直せば、サーバーは最初の投稿をそのまま返す。
-  // 省いてもよいが、付けるなら UUID の形でなければ落とす。
+  // （冪等キー）。同じ clientRequestId と同じ中身で送り直せば、サーバーは最初の投稿を
+  // そのまま返す。省いてもよいが、付けるなら UUID の形でなければ落とす。
   await t.test("clientRequestId は任意の UUID", () => {
     const base = {
       extensionInstanceId: "550e8400-e29b-41d4-a716-446655440000",
@@ -235,7 +235,7 @@ test("extensionCommentCreateBodySchema", async (t) => {
     assert.strictEqual(result.success, false);
   });
 
-  // 決めていないキー（unknownKey）が付いていたら落とす。
+  // スキーマに無いキー（unknownKey）が付いていたら落とす。
   await t.test(".strict() rejects unknown keys", () => {
     const result = schema.safeParse({
       extensionInstanceId: "550e8400-e29b-41d4-a716-446655440000",

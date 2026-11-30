@@ -1,7 +1,7 @@
-// ソースコードを文字列として読み、その字面を確かめるテストのための道具。
+// ソースコードを文字列として受け取り、その字面を確かめるテストのための関数。
 //
-// tests/comments/ のロック順のテストなどが使う。DB も実際のトランザクションも
-// 立てずに、「この関数の中に、この呼び出しが、この順に書いてあるか」を見る。
+// tests/comments/ のロック順のテストなどが使う。DB を立てず、実際のトランザクションも
+// 使わずに、「この関数の中に、この呼び出しが、この順に書いてあるか」を見る。
 // 字面しか見ないので、振る舞いが同じでも書き方を変えると落ちることがあるし、
 // 逆に、書いてあるだけで実際には動かない行でも通ってしまう。
 import assert from "node:assert/strict";
@@ -13,7 +13,7 @@ import assert from "node:assert/strict";
  */
 export function sourceSection(source, start, end) {
   // start も end も、最初に見つかった 1 か所だけを使う。
-  // 同じ文字列がファイルに 2 回出てくると、2 回目は見ない。
+  // 同じ文字列がソースに 2 回出てくると、2 回目は見ない。
   const startIndex = source.indexOf(start);
   assert.notEqual(startIndex, -1, `missing section start: ${start}`);
 

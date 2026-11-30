@@ -1,19 +1,20 @@
 // biome-ignore-all lint/security/noSecrets: Function names used as regression fixtures are false positives.
 
-// コメントの通報（clip_comment_reports）が、コメントやクリップや所有者の
-// 「その後」に取り残されないことのテスト。
+// コメントの通報（clip_comment_reports）が、コメントやクリップが消えたり
+// 所有者が退会したりしたあとに、未解決のまま残らないことのテスト。
 //
-// 通報は、コメントが付いているクリップの所有者に届く（このアプリに管理者はいない）。
+// 通報は、コメントが付いているクリップの所有者に届く。このアプリに管理者はいない。
 // 未解決の通報（resolvedAt が null）は、次のどれかで解決済みにする。
 //   - dismissed：所有者が「問題なし」として閉じた
 //   - comment_deleted：コメントが消された
 //   - clip_deleted：クリップが論理削除された
 //   - owner_deleted：クリップの所有者が退会した（ユーザーの論理削除）
-// 後ろの 2 つを閉じ忘れると、もう誰も見ない通報が未解決のまま残る。
+// クリップを論理削除したときや所有者が退会したときに閉じ忘れると、もう誰も見ない
+// 通報が未解決のまま残る。
 //
 // あわせて、ロックを取る順序も見る。投稿・通報・クリップの削除・退会は、
-// 同じユーザーやクリップの行を取り合う。経路によって順序が違うと、互いに
-// 相手が持っている行を待ってデッドロックする。共通の順序は
+// 同じユーザーやクリップの行のロックを取り合う。経路によって順序が違うと、互いに
+// 相手がロックしている行を待ってデッドロックする。共通の順序は
 //   ユーザー（id の小さい順）→ クリップ → コメント
 // で、ここではソースがその順で書かれているかを見る。
 //
@@ -55,13 +56,13 @@ test("report creation locks reporter and owner before the clip and rejects a del
 
   // 通報（reportClipComment）の手順。
   // 1. トランザクションの外で、クリップの所有者を読んでおく（findActiveOwnerById）。
-  //    ロックする所有者の id を、ロックの前に知っておくため。
+  //    ロックする所有者の id をロックの前に知っておくため。
   // 2. トランザクションを始め、通報する人と所有者をロックする（lockActorAndClipOwner）。
   // 3. 通報する人と所有者が、どちらも退会していないことを確かめる（isActive）。
   // 4. クリップ、コメントの順にロックする（lockClipCommentForModeration）。
   // 5. ロックしたクリップの所有者が、1 で読んだ人と同じかを確かめる（comment.clipOwnerId）。
-  //    2 でロックしたのは 1 で読んだ人なので、別の人になっていたら、
-  //    その人のロックは取れていない。そのときは通報せずに 404 にする。
+  //    2 でロックしたのは 1 で読んだ人なので、1 のあとで所有者が別の人に変わっていたら、
+  //    新しい所有者のロックは取れていない。そのときは通報せずに 404 を返す。
   // 6. 通報を作る。
   assertAppearsInOrder(report, [
     "findActiveOwnerById",
@@ -73,7 +74,7 @@ test("report creation locks reporter and owner before the clip and rejects a del
     "comment.clipOwnerId",
     "createClipCommentReport",
   ]);
-  // ロックするのは、1 で読んだ所有者そのもの。
+  // 2 でロックするのは、1 で読んだ所有者（clipOwner.userId）そのもの。
   assert.match(
     report,
     /lockActorAndClipOwner\(userId, clipOwner\.userId, tx\)/,
@@ -87,8 +88,8 @@ test("user locks are deduplicated and acquired in bigint ID order", () => {
   // ユーザーの行をまとめてロックする関数（lockUsersByIdOrder）。
   // 同じ id が 2 回渡されても 1 つにまとめ（new Set）、id の小さい順に
   // （ORDER BY id ASC）、排他ロック（FOR UPDATE）を取る。
-  // どの経路も id の小さい順に取れば、2 つのトランザクションが同じ 2 人を
-  // 逆の順に取り合うことが無くなり、デッドロックしない。
+  // どの経路も id の小さい順にロックすれば、2 つのトランザクションが同じ 2 人の行を
+  // 逆の順にロックすることが無くなり、デッドロックしない。
   const userLocks = sourceSection(
     usersRepository,
     "export async function lockUsersByIdOrder",
@@ -136,7 +137,7 @@ test("user locks are deduplicated and acquired in bigint ID order", () => {
   ]);
   // 論理削除済みのクリップも含める。ここでロックしたクリップの id が、
   // そのまま通報をまとめて閉じる対象になる（resolveClipCommentReportsForClips）。
-  // 消してあるクリップに未解決の通報が残っていても、取りこぼさない。
+  // 消してあるクリップに未解決の通報が残っていれば、それも閉じる。
   assert.doesNotMatch(clipLocks, /deleted_at\s+IS\s+NULL/i);
 });
 
@@ -154,9 +155,9 @@ test("clip soft deletion resolves reports while holding the clip lock", () => {
   //    ON DELETE CASCADE で一緒に消えるので、閉じるものが残らない。
   // 4. 論理削除なら、そのクリップの未解決の通報を "clip_deleted" で閉じてから、
   //    クリップを論理削除する。
-  // 所有者とクリップのロックを持ったまま閉じて消すので、その間に新しいコメントや
-  // 通報は割り込めない。投稿や通報は同じ所有者かクリップの行のロックを待ち、
-  // 待ち終わったときにはクリップが消えているので 404 になる。
+  // 所有者とクリップのロックを持ったまま通報を閉じてクリップを消すので、その間に
+  // 新しいコメントや通報は割り込めない。投稿や通報は同じ所有者かクリップの行の
+  // ロックを待ち、待ち終わったときにはクリップが消えているので 404 になる。
   assertAppearsInOrder(deletion, [
     "findActiveOwnerById",
     "prisma.$transaction",
@@ -212,8 +213,8 @@ test("lifecycle resolution updates all unresolved reports for the locked clips",
     "export async function lockClipCommentForModeration",
   );
 
-  // 解決の種類 4 つが、repositories/comments.ts に（ClipCommentReportResolution の
-  // 型として）そろっていること。migration の CHECK 制約が認める値と同じ 4 つ。
+  // 解決の種類 4 つが repositories/comments.ts にそろっていること。この 4 つは
+  // ClipCommentReportResolution 型の値で、migration の CHECK 制約が認める値と同じ。
   assert.match(
     commentsRepository,
     /"dismissed"[\s\S]*"comment_deleted"[\s\S]*"clip_deleted"[\s\S]*"owner_deleted"/,
@@ -229,12 +230,12 @@ test("lifecycle resolution updates all unresolved reports for the locked clips",
   assert.match(resolver, /resolvedById:\s*BigInt\(resolverId\)/);
   assert.match(resolver, /resolution,/);
 
-  // クリップとユーザーの論理削除・物理削除が、受け取った db（トランザクション）で
-  // 書き込むこと。prisma を直接使うと、呼び出し側がトランザクションの中で呼んでも、
-  // その外で書き込まれてしまう。
+  // クリップとユーザーを論理削除・物理削除する関数が、引数で受け取った db
+  // （トランザクション）を使って書き込むこと。prisma を直接使うと、呼び出し側が
+  // トランザクションの中で呼んでも、その外で書き込まれてしまう。
   // 字面を探すだけなので、どの関数の行かまでは見ていない。たとえば clips.ts には
-  // update 関数にも return db.clip.update があり、softDelete が prisma に
-  // 戻っていても 1 行目は通る。
+  // update 関数にも return db.clip.update があり、softDelete が prisma を直接使う形に
+  // 戻っていても、下の 1 つ目の assert は通る。
   assert.match(clipsRepository, /return db\.clip\.update/);
   assert.match(clipsRepository, /return db\.clip\.delete/);
   assert.match(usersRepository, /return db\.user\.update/);

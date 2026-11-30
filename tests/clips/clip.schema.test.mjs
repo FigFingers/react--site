@@ -9,9 +9,9 @@
 //     送られてきたとき。保存されている反対側の値と合わせないと判定できないので、
 //     サービス（updateClip）がクリップを読んだあとに呼ぶ。
 //
-// updateClip は、そのあと新しい区間の外に出てしまうコメントの時刻アンカー（atMs）が
-// 無いかも確かめるが、そこは DB を読むので、このテストでは見ていない。
-// ここではスキーマと関数を直接呼ぶだけで、DB にはつながない。
+// updateClip は resolveClipRange のあと、新しい区間の外に出てしまうコメントの
+// 時刻アンカー（atMs）が無いかも確かめるが、そこは DB を読むので、このテストでは見ていない。
+// ここではスキーマと resolveClipRange を直接呼ぶだけで、DB にはつながない。
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
@@ -47,21 +47,21 @@ test("clipUpdateBodySchema rejects an invalid complete range", () => {
   );
   // A partial range is validated against the stored counterpart in the service.
   // 片方だけなら、スキーマは通す。保存されている反対側の値が分からないので、
-  // ここでは正しいか決められない。判定は、次のテストの resolveClipRange に任せる。
+  // ここでは正しいか決められない。判定は、次のテストで確かめる resolveClipRange に任せる。
   assert.equal(clipUpdateBodySchema.safeParse({ startMs: 2000 }).success, true);
 });
 
 test("partial clip updates are validated against the stored range", () => {
   // 保存されているクリップの区間。
   const current = { startMs: 1000, endMs: 2000 };
-  // startMs だけを 1500 に変える。endMs は保存されている 2000 を使い、
-  // 1500〜2000 として通る。戻り値は、更新したあとの区間そのもの。
+  // startMs だけを 1500 に変える。endMs には保存されている 2000 を使うので、
+  // 1500〜2000 として通る。戻り値は更新したあとの区間そのもの。
   assert.deepEqual(resolveClipRange(current, { startMs: 1500 }), {
     startMs: 1500,
     endMs: 2000,
   });
-  // startMs だけを 2500 にすると、保存されている endMs の 2000 を追い越して
-  // 逆向きになる。null は「区間として成り立たない」の意味で、
+  // startMs だけを 2500 にすると、保存されている endMs の 2000 より後ろになり、
+  // 区間が逆向きになる。戻り値の null は「区間として成り立たない」という意味で、
   // updateClip はこのとき 400 INVALID_CLIP_RANGE を返す。
   assert.equal(resolveClipRange(current, { startMs: 2500 }), null);
   // endMs だけを 500 にすると、保存されている startMs の 1000 より前になる。

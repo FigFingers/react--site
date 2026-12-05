@@ -1,23 +1,8 @@
-// 拡張機能との連携と連携解除が、ユーザーが操作したときにだけ起きることのテスト。
-//
-// 連携を解除した状態はサーバーに残るので、ページを開いたときなどに自動で連携し直す
-// 仕組みがあると、解除しても次の読み込みで、気づかないうちに元に戻ってしまう。
-// そこで連携はアカウント画面のボタン（ExtensionLinkButton）から
-// linkExtensionToCurrentUserFromUserAction を呼んだときだけ行う。
-//
-// テストは 3 本。
-//   1. ルートのレイアウトに自動で連携する部品が無く、アカウント画面にボタンがあること
-//      （ソースの字面で見る）
-//   2. 一度解除したあとでも、ボタンの操作で同じ拡張をもう一度連携できること
-//   3. 別のブラウザの拡張を解除したときに、このブラウザの拡張へは解除を伝えないこと
-//
-// 2 と 3 は、ブラウザ・拡張・サーバーの代わりに window と fetch のスタブを立て、
-// サイトの関数（src/lib/extension/client.ts）を実際に呼ぶ。
-//   - window.postMessage で拡張へ送ったメッセージは記録しておき、後で種類や中身を見る。
-//     拡張の代わりに返事をするのも、このスタブの役目。
-//   - fetch はサーバーの代わりに決まった応答を返し、呼ばれた URL と中身を記録する。
-// 本物の拡張やサーバーにはつながないので、拡張がメッセージを受け取ったあとに
-// どう動くかまでは確かめていない。
+// 拡張の連携と連携解除が、ユーザーが操作したときにだけ起きることのテスト。
+// 自動で連携し直す仕組みがあると、解除しても次の読み込みで気づかないうちに元に戻る。
+// 後ろの 2 本は window と fetch をスタブにして client.ts を呼ぶ。本物の拡張や
+// サーバーにはつながないので、拡張がメッセージを受け取ったあとの動きまでは
+// 確かめていない。
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -33,15 +18,13 @@ const {
   unlinkExtensionFromCurrentUser,
 } = extensionClientModule.default ?? extensionClientModule;
 
-// 拡張はインストールされたブラウザごとに instance ID（UUID）を持つ。
-// CURRENT はこのブラウザの拡張、OTHER は同じユーザーが別のブラウザに入れた拡張。
-// ORIGIN はサイト自身のオリジンの代わり。
+// 拡張はブラウザごとに instance ID を持つ。CURRENT はこのブラウザの拡張、
+// OTHER は同じユーザーが別のブラウザに入れた拡張のもの。
 const CURRENT_INSTANCE_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_INSTANCE_ID = "22222222-2222-4222-8222-222222222222";
 const ORIGIN = "https://example.test";
 
 function jsonResponse(body, ok = true) {
-  // fetch の応答（Response）の代わり。client.ts が使う ok と json() だけを持つ。
   return {
     ok,
     async json() {
@@ -89,33 +72,25 @@ function installExtensionWindow(instanceId = CURRENT_INSTANCE_ID) {
 }
 
 test("a root reload does not recreate a revoked extension link", () => {
-  // ExtensionLinker は、ページを開いたときに拡張がログインしていなければ自動で
-  // 連携する部品だった。#92 で削除したが、その時点ではどこにも置かれていなかった。
-  // ルートのレイアウトに置かれると、どのページを開いても自動で連携が走り、
-  // 解除が次の読み込みで元に戻る。同じ部品が戻ってこないように見張る。
-  // ソースの字面を見るだけなので、別の名前で同じことをする部品は見つけられない。
+  // ページを開いたときに自動で連携する部品（ExtensionLinker）が、ルートのレイアウトに
+  // 戻ってこないように見張る。字面を見るだけなので、別の名前で同じことをする部品は
+  // 見つけられない。
   const layout = readFileSync("src/app/layout.tsx", "utf8");
   const accountPage = readFileSync(
     "src/app/(site_data)/(protected)/account/page.tsx",
     "utf8",
   );
 
-  // レイアウトに自動連携の部品が無いこと。
-  // アカウント画面に、連携を始めるボタンがあること。
   assert.doesNotMatch(layout, /ExtensionLinker/);
   assert.match(accountPage, /<ExtensionLinkButton \/>/);
 });
 
-// 自動の連携をやめても、ユーザーが自分で連携し直せること。
-// 解除したあとに、アカウント画面のボタンと同じ関数で同じ拡張を連携し直す。
 test("an explicit account action can link the same instance again after unlink", async () => {
   const originalWindow = globalThis.window;
   const originalFetch = globalThis.fetch;
   const messages = installExtensionWindow();
   const requests = [];
 
-  // サーバーの代わり。呼ばれた URL と中身を requests に順に記録し、
-  // URL ごとに決まった応答を返す。想定していない URL が呼ばれたら例外にして落とす。
   globalThis.fetch = async (url, options = {}) => {
     requests.push({ url, options });
     if (url === "/api/extension/unlink") {
@@ -138,9 +113,7 @@ test("an explicit account action can link the same instance again after unlink",
   };
 
   try {
-    // 41 は解除する連携の id（linked_extensions の行）。CURRENT_INSTANCE_ID は、
-    // 画面がその連携の instance ID として渡す値で、ここではこのブラウザの拡張のもの。
-    // 解除したら、続けてボタンの操作と同じ関数で連携し直す。
+    // 41 は解除する連携（linked_extensions の行）の id。
     await unlinkExtensionFromCurrentUser(41, CURRENT_INSTANCE_ID);
     const result = await linkExtensionToCurrentUserFromUserAction();
 
@@ -181,11 +154,9 @@ test("an explicit account action can link the same instance again after unlink",
   }
 });
 
-// 解除の知らせ（EXTENSION_UNLINKED）を受け取った拡張は、instance ID が自分のものと
-// 一致するときだけ、手元のトークンを消す。そこで知らせに入れる instance ID は、
-// 画面が渡したものではなく、サーバーが「実際に解除した」と返したものを使う。
-// ここで試すのは、画面はこのブラウザの拡張（CURRENT）を渡したが、サーバーが
-// 解除したのは別のブラウザの拡張（OTHER）だった場合。
+// 画面はこのブラウザの拡張（CURRENT）を渡したが、サーバーが解除したのは別の
+// ブラウザの拡張（OTHER）だった場合。拡張への知らせに CURRENT を入れると、
+// このブラウザの拡張が関係ないのにトークンを消し、こちらの連携まで切れてしまう。
 test("unlink targets the server-confirmed instance when another browser performs it", async () => {
   const originalWindow = globalThis.window;
   const originalFetch = globalThis.fetch;
@@ -200,9 +171,6 @@ test("unlink targets the server-confirmed instance when another browser performs
       CURRENT_INSTANCE_ID,
     );
 
-    // 戻り値も、拡張への知らせも、サーバーの返した OTHER になっていること。
-    // 知らせは 1 通だけ。CURRENT が入っていると、このブラウザの拡張が
-    // 関係ないのにトークンを消し、こちらの連携まで切れてしまう。
     assert.equal(result.extensionInstanceId, OTHER_INSTANCE_ID);
     assert.equal(messages.length, 1);
     assert.equal(messages[0].message.type, "EXTENSION_UNLINKED");

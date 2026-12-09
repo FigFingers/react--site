@@ -69,7 +69,7 @@ for (const [model, repository, filter] of [
     // 条件が残っていること。検索語の条件は where.AND に、カーソルの条件は
     // 下の where.OR に入る。2 つが別のキーに入っていて、片方がもう片方を
     // 上書きしていないことを、AND と OR の両方を見て確かめる。
-    // AND が無いと .length を読むところで例外になり、テストはそこで落ちる。
+    // where.AND が無いと .length を読むところで例外になり、テストはそこで落ちる。
     assert.ok(nextQuery.where.AND.length > 0);
     assert.deepEqual(nextQuery.where.OR, [
       { createdAt: { lt: createdAt } },

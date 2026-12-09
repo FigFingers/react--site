@@ -1,11 +1,11 @@
 // biome-ignore-all lint/security/noSecrets: Japanese fixtures and field names are false positives.
 
-// 一覧 API の検索語が、入口から並べ替えまで正しくつながっているかを確かめる。
+// 一覧 API の検索語が、スキーマの検証から並べ替えまで正しくつながっているかを確かめる。
 //
 // 検索語は、クリップの一覧では title、プレイリストの一覧では name で受け取る。
 // 受け取った語は次の 3 段を通る。このファイルでは各段を別々に確かめる。
 //
-//   1. 入口（zod スキーマ）
+//   1. 検証（zod スキーマ）
 //      検索語を 200 文字までに制限する。超えると parseSearchParams が
 //      BadRequestError を投げ、ルートは 400 を返す。
 //   2. 絞り込み（リポジトリ層の build*KeywordConditions）
@@ -14,7 +14,7 @@
 //   3. 並べ替え（サービス層の rankByKeywords）
 //      DB から取ってきた 1 ページの中だけを、一致の度合いの高い順に並べ替える。
 //      ページをまたいだ並べ替えはしない。2 ページ目に点の高い行があっても、
-//      1 ページ目より前には来ない。次のページのカーソルは並べ替える前の順で
+//      1 ページ目の行より前には来ない。次のページのカーソルは並べ替える前の順で
 //      作るので、並べ替えてもページの境目はずれない。
 //
 // どのテストも DB には問い合わせない。見ているのは「Prisma に渡す where の形」と
@@ -27,12 +27,12 @@ import test from "node:test";
 
 // MAX_QUERY_LENGTH は検索語の最大長（200）。スキーマも同じ定数を使っているので、
 // テストに 200 を直書きせず、この定数から境界の値を作る。
-// rankByKeywords は 3 段目の並べ替え。
+// rankByKeywords は 3 段目の並べ替えをする関数。
 const { MAX_QUERY_LENGTH, rankByKeywords } = await import(
   "../../src/lib/search/utils.ts"
 );
 // 2 段目。どちらも検索語から条件のオブジェクトを作って返すだけの関数。
-// リポジトリを import すると Prisma Client も読み込まれるが、この関数は
+// リポジトリを import すると Prisma Client も読み込まれるが、どちらの関数も
 // 問い合わせをしないので DB には接続しない。
 const { buildClipKeywordConditions } = await import(
   "../../src/server/repositories/clips.ts"
@@ -83,7 +83,7 @@ test("clip search matches each keyword against title / name / epnum / VOD name",
     ],
   });
   // 2 語目も同じ形なので、語の順番と中身だけを見る。
-  // 入力の順に条件が並び、2 つ目が「第1話」になっていること。
+  // 入力の順に条件が並び、2 つ目の条件が「第1話」になっていること。
   assert.equal(conditions[1].OR[0].title.contains, "第1話");
 });
 
@@ -94,7 +94,7 @@ test("clip search splits on full-width spaces and caps the keyword count", () =>
   assert.equal(buildClipKeywordConditions("  a　b   c  ").length, 3);
   // 11 語入れても、条件は 10 個で止まる（上限は utils.ts の MAX_KEYWORDS）。
   // 残るのは先頭の 10 語で、11 語目の eleven は捨てられる。
-  // クリップでは語が 1 つ増えるたびに OR 4 つの塊が 1 つ増えるので、
+  // クリップでは語が 1 つ増えるたびに、4 つの条件を OR でつないだ塊が 1 つ増えるので、
   // 語の数に上限を付けて、問い合わせが際限なく重くならないようにしている。
   assert.equal(
     buildClipKeywordConditions(
@@ -116,7 +116,8 @@ test("an absent or blank search query adds no condition at all", () => {
   //   "　"      … 全角空白だけ
   // どれも空の配列になること。リポジトリは配列が空なら where.AND を作らない。
   // クリップとプレイリストの両方を同じ入力で確かめる。
-  // 第 3 引数の String(query) は、落ちたときにどの入力だったかを表示するためのもの。
+  // assert.deepEqual の第 3 引数の String(query) は、落ちたときに
+  // どの入力だったかを表示するためのもの。
   for (const query of [undefined, "", "   ", "　"]) {
     assert.deepEqual(buildClipKeywordConditions(query), [], String(query));
     assert.deepEqual(buildPlaylistKeywordConditions(query), [], String(query));
@@ -126,7 +127,7 @@ test("an absent or blank search query adds no condition at all", () => {
 test("playlist search matches each keyword against the playlist name", () => {
   // プレイリストは名前だけを見る。クリップと違ってフィールドが 1 つなので
   // OR の塊は作らず、1 語につき name の条件が 1 つになる。
-  // 2 語とも名前に含まれるプレイリストだけが残る（配列の要素同士は AND）。
+  // 配列の要素同士は AND なので、2 語とも名前に含まれるプレイリストだけが残る。
   // 数字だけの語（2026）も、ほかの語と同じく文字列の部分一致として扱う。
   assert.deepEqual(buildPlaylistKeywordConditions("お気に入り 2026"), [
     { name: { contains: "お気に入り", mode: "insensitive" } },
@@ -145,7 +146,7 @@ test("route query length is enforced by the schema, not just by the utility", ()
   //
   // 境界の両側を用意する。上限ちょうど（200 文字）は通り、1 文字超え（201 文字）は
   // 弾かれること。両側を見るので、「上限が無い」場合と「上限が 1 ずれている」場合の
-  // どちらも捕まえられる。
+  // どちらも見つけられる。
   const atLimit = "a".repeat(MAX_QUERY_LENGTH);
   const overLimit = "a".repeat(MAX_QUERY_LENGTH + 1);
 
@@ -192,8 +193,9 @@ test("rankByKeywords orders a page by score and keeps ties in cursor order", () 
     { id: 0, title: "Prime Video" }, // 不一致 0
   ];
 
-  // 第 3 引数は「どのフィールドで点を付けるか」を返す関数。ここでは title だけ。
-  // 期待は点の高い順に、2（完全）→ 1（前方）→ 3（部分）→ 0（なし）。
+  // rankByKeywords の第 3 引数は、行から点を付けるフィールドの値を取り出す関数。
+  // ここでは title だけ。
+  // 期待する id の並びは、点の高い順に 2（完全）→ 1（前方）→ 3（部分）→ 0（なし）。
   // 0 点の行も消えずに最後に残る。rankByKeywords は並べ替えるだけで、
   // 行を絞り込むのは 2 段目の where 条件の役目。
   // 同点の扱いは、下の「is stable for equal scores」で確かめる。
@@ -204,7 +206,7 @@ test("rankByKeywords orders a page by score and keeps ties in cursor order", () 
 });
 
 test("rankByKeywords keeps the original order when nothing is searched", () => {
-  // キーワードが空（検索していない）ときは、点を付けずにそのまま返す。
+  // キーワードが空（検索していない）ときは、点を付けずに、並びを変えないまま返す。
   // 第 3 引数の関数も呼ばれない。
   const rows = [{ id: 3 }, { id: 2 }, { id: 1 }];
   const ranked = rankByKeywords(rows, [], (row) => [String(row.id)]);
@@ -227,8 +229,8 @@ test("rankByKeywords is stable for equal scores", () => {
     { id: 7, title: "NETFLIX" },
   ];
 
-  // 期待は入力と同じ 9 → 8 → 7。実装は、点が同じなら元の位置（index）の小さい方を
-  // 先にする比較をしているので、sort が安定かどうかに頼らずに順が保たれる。
+  // 期待する並びは入力と同じ 9 → 8 → 7。実装は、点が同じなら元の位置（index）の
+  // 小さい方を先にする比較をしているので、sort が安定かどうかに頼らずに順が保たれる。
   assert.deepEqual(
     rankByKeywords(rows, ["netflix"], (row) => [row.title]).map((r) => r.id),
     [9, 8, 7],

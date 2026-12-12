@@ -123,7 +123,24 @@ async function createCommentWithPolicies(
   // 先に所有者候補を読み、投稿者と所有者を id 順にロックしてから clip を再検証する。
   // これで user -> clip の共通順序を守りつつ、所有者退会との競合も防げる。
   const clipOwner = await findActiveOwnerById(clipId, tx);
-  if (!clipOwner) throw new NotFoundError("Clip not found");
+  if (!clipOwner) {
+    // クリップを論理削除してもコメントは残るので、成功済みの投稿の再送には
+    // 保存済みのコメントを返す。新しく作ることはないので所有者はロックせず、
+    // 同じユーザーの同時実行を止めるために操作者だけをロックして照合する。
+    if (clientRequestId) {
+      const actor = await lockActiveUser(userId, tx);
+      if (!actor) throw new UnauthorizedError();
+      const replayed = await replayExistingComment(tx, {
+        userId,
+        clipId,
+        clientRequestId,
+        body,
+        atMs,
+      });
+      if (replayed) return replayed;
+    }
+    throw new NotFoundError("Clip not found");
+  }
 
   const locked = await lockActorAndClipOwner(userId, clipOwner.userId, tx);
   if (!isActive(locked.actor)) throw new UnauthorizedError();
